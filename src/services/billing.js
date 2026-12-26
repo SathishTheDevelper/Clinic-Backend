@@ -167,4 +167,4 @@ export async function confirmOnline(tenant, d) {
 
 export const payToken = (invoiceId) => `${invoiceId}.${hmac(`pay:${invoiceId}`, config.fileSecret).slice(0, 32)}`;
 export function readPayToken(token) { const [i, s] = String(token).split('.'); if (!/^[0-9a-f]{24}$/.test(i) || !safeEqual(payToken(i).split('.')[1], s)) throw notFound('Payment link is not valid'); return i; }
-export async function payLink(tenantId, invoiceId) { const d = await Domain.findOne({ tenantId, verified: true, active: true }).sort('type').lean(); return d ? `${originFor(d.host)}/pay/${payToken(invoiceId)}` : ''; }
+export async function payLink(tenantId, invoiceId) { const d = await Domain.findOne({ tenantId, verified: true, active: true }).sort('type').lean(); if (!d) return ''; const pathHost = /\.(onrender\.com|netlify\.app|vercel\.app)$/.test(config.rootDomain); const t = pathHost ? await Tenant.findById(tenantId).lean() : null; return pathHost && t ? `${originFor(config.rootDomain)}/${t.slug}/pay/${payToken(invoiceId)}` : `${originFor(d.host)}/pay/${payToken(invoiceId)}`; }

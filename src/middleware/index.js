@@ -11,6 +11,15 @@ import { Domain, FeatureModule, PlatformUser, Subscription, Tenant } from '../mo
 
 const hostOnly = (h) => String(h || '').toLowerCase().replace(/:\d+$/, '');
 
+const SLUG = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
+const pathClinics = /\.(onrender\.com|netlify\.app|vercel\.app)$/.test(config.rootDomain);
+const clinicSlugOf = (req) => {
+  const header = String(req.headers['x-clinic-slug'] || '').toLowerCase();
+  if (SLUG.test(header)) return header;
+  try { const first = new URL(req.headers.referer || '').pathname.split('/').filter(Boolean)[0] || ''; if (SLUG.test(first) && first !== 'admin') return first; } catch { /* no clinic in the referer */ }
+  return '';
+};
+
 /** Which site was opened? Only the verified domain table decides the clinic; nothing in the body or query can. */
 export async function resolveHost(req, _res, next) {
   let host = hostOnly(req.headers.host);
@@ -18,10 +27,23 @@ export async function resolveHost(req, _res, next) {
   if (req.headers.origin) { try { const originHost = new URL(req.headers.origin).hostname.toLowerCase(); if (originHost && originHost !== host) host = originHost; } catch { /* keep request host */ } }
   else if (host === config.apiHost && req.headers['x-forwarded-host']) host = hostOnly(req.headers['x-forwarded-host']);
   req.siteHost = host;
-  if (host === `admin.${config.rootDomain}` || host === config.rootDomain || host === `www.${config.rootDomain}`) { req.scope = 'platform'; return next(); }
-  if (host === config.apiHost) { req.scope = 'root'; return next(); }
+  if (host === `admin.${config.rootDomain}`) { req.scope = 'platform'; return next(); }
+  const singleHost = host === config.rootDomain || host === `www.${config.rootDomain}` || (/\.(onrender\.com|netlify\.app|vercel\.app)$/.test(host) && host !== config.apiHost);
+  if (singleHost) {
+    const slug = (pathClinics || /\.(onrender\.com|netlify\.app|vercel\.app)$/.test(host)) ? clinicSlugOf(req) : '';
+    if (slug) { req.tenant = await Tenant.findOne({ slug }).lean(); if (req.tenant) { req.scope = 'clinic'; req.siteHost = `${slug}.${config.rootDomain}`; return next(); } }
+    req.scope = 'platform'; return next();
+  }
+  if (host === config.apiHost) {
+    const slug = clinicSlugOf(req);
+    if (slug) { req.tenant = await Tenant.findOne({ slug }).lean(); if (req.tenant) { req.scope = 'clinic'; req.siteHost = `${slug}.${config.rootDomain}`; return next(); } }
+    // The live website proxies /api here, so a request with no clinic name is the Super Admin site.
+    req.scope = pathClinics || /\.(onrender\.com|netlify\.app|vercel\.app)$/.test(config.apiHost) ? 'platform' : 'root';
+    return next();
+  }
   const domain = await Domain.findOne({ host, verified: true, active: true }).lean();
   if (domain) { req.tenant = await Tenant.findById(domain.tenantId).lean(); req.scope = 'clinic'; }
+  else if (host.endsWith(`.${config.rootDomain}`)) { const slug = host.slice(0, -(config.rootDomain.length + 1)); if (SLUG.test(slug)) { req.tenant = await Tenant.findOne({ slug }).lean(); if (req.tenant) req.scope = 'clinic'; } }
   next();
 }
 

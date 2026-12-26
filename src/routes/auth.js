@@ -80,7 +80,9 @@ auth.post('/forgot-password', loginLimit, gate, body(z.object({ email })), async
   if (user) {
     const token = randomToken();
     await PasswordReset.create({ hash: sha256(token), scope: req.scope, userId: user._id, tenantId: req.tenant?._id, expiresAt: new Date(Date.now() + 30 * 60000) });
-    await sendEmail({ to: user.email, subject: 'Set a new password', text: `Hello ${user.name},\n\nOpen this link within 30 minutes to set a new password:\n${originFor(req.siteHost)}/admin/reset-password#${token}\n\nIf you did not ask for this, ignore this email.`, fromName: req.tenant?.name || 'ClinicOS' }).catch((e) => console.error('reset email:', e.message));
+    const pathHost = /\.(onrender\.com|netlify\.app|vercel\.app)$/.test(config.rootDomain);
+    const resetUrl = pathHost ? `${originFor(config.rootDomain)}${req.scope === 'clinic' && req.tenant ? `/${req.tenant.slug}` : ''}/admin/reset-password#${token}` : `${originFor(req.siteHost)}/admin/reset-password#${token}`;
+    await sendEmail({ to: user.email, subject: 'Set a new password', text: `Hello ${user.name},\n\nOpen this link within 30 minutes to set a new password:\n${resetUrl}\n\nIf you did not ask for this, ignore this email.`, fromName: req.tenant?.name || 'ClinicOS' }).catch((e) => console.error('reset email:', e.message));
   }
   ok(res, { message: 'If this email has an account, a link is on its way.', ...(!config.smtp.host && { note: 'Email is not set up on this server yet, so no email can be sent.' }) });
 });
