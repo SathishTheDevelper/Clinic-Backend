@@ -14,10 +14,12 @@ const hostOnly = (h) => String(h || '').toLowerCase().replace(/:\d+$/, '');
 /** Which site was opened? Only the verified domain table decides the clinic; nothing in the body or query can. */
 export async function resolveHost(req, _res, next) {
   let host = hostOnly(req.headers.host);
-  if (host === config.apiHost && req.headers.origin) { try { host = new URL(req.headers.origin).hostname; } catch { /* keep api host */ } }
+  // When the website and API are on different addresses, the browser Origin is the clinic/admin site.
+  if (req.headers.origin) { try { const originHost = new URL(req.headers.origin).hostname.toLowerCase(); if (originHost && originHost !== host) host = originHost; } catch { /* keep request host */ } }
+  else if (host === config.apiHost && req.headers['x-forwarded-host']) host = hostOnly(req.headers['x-forwarded-host']);
   req.siteHost = host;
-  if (host === `admin.${config.rootDomain}`) { req.scope = 'platform'; return next(); }
-  if (host === config.rootDomain || host === `www.${config.rootDomain}` || host === config.apiHost) { req.scope = 'root'; return next(); }
+  if (host === `admin.${config.rootDomain}` || host === config.rootDomain || host === `www.${config.rootDomain}`) { req.scope = 'platform'; return next(); }
+  if (host === config.apiHost) { req.scope = 'root'; return next(); }
   const domain = await Domain.findOne({ host, verified: true, active: true }).lean();
   if (domain) { req.tenant = await Tenant.findById(domain.tenantId).lean(); req.scope = 'clinic'; }
   next();
